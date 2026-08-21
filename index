@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google Form Result & Remediation Analysis Tool</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg: #f8fafc;
+            --surface: #ffffff;
+            --text: #0f172a;
+            --border: #cbd5e1;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 24px;
+        }
+
+        .container { max-width: 1400px; margin: 0 auto; }
+        .card { background: var(--surface); border-radius: 8px; padding: 24px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        h1, h2 { color: #1e293b; margin-top: 0; }
+        
+        .tabs { display: flex; gap: 8px; border-bottom: 2px solid var(--border); margin-bottom: 20px; }
+        .tab-btn { padding: 10px 20px; border: none; background: none; font-weight: 600; cursor: pointer; color: #64748b; }
+        .tab-btn.active { color: var(--primary); border-bottom: 3px solid var(--primary); }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        textarea { width: 100%; height: 180px; border: 1px solid var(--border); border-radius: 6px; padding: 12px; font-family: monospace; box-sizing: border-box; font-size: 13px; }
+        button.action-btn { background: var(--primary); color: white; border: none; padding: 12px 24px; border-radius: 6px; font-weight: bold; cursor: pointer; margin-top: 12px; }
+
+        .table-container { overflow-x: auto; max-width: 100%; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; white-space: nowrap; }
+        th, td { padding: 10px; border: 1px solid var(--border); text-align: left; }
+        th { background-color: #f1f5f9; }
+
+        .cat-green { background-color: #dcfce7; color: #15803d; font-weight: bold; padding: 4px 8px; border-radius: 4px; }
+        .cat-yellow { background-color: #fef9c3; color: #a16207; font-weight: bold; padding: 4px 8px; border-radius: 4px; }
+        .cat-red { background-color: #fee2e2; color: #b91c1c; font-weight: bold; padding: 4px 8px; border-radius: 4px; }
+
+        input.editable-field, select.key-select { width: 95%; padding: 6px; border: 1px solid var(--border); border-radius: 4px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Google Form Result & Remediation Analysis Tool</h1>
+
+        <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab('inputTab')">1. Paste Google Form Sheet</button>
+            <button class="tab-btn" onclick="switchTab('remediationTab')">2. Question & Remediation Analysis</button>
+            <button class="tab-btn" onclick="switchTab('studentTab')">3. Student Responses</button>
+        </div>
+
+        <!-- Tab 1: Input -->
+        <div id="inputTab" class="tab-content active">
+            <div class="card">
+                <h2>Paste Raw Google Form Response Data</h2>
+                <p>Paste data copied directly from your Google Form spreadsheet (including headers):</p>
+                <textarea id="responsesInput" placeholder="Score	Name of the student:	Admission no:	Class & Sec:	Q1...	Q2..."></textarea>
+                
+                <button class="action-btn" onclick="processData()">Load Data & Set Answer Key</button>
+            </div>
+        </div>
+
+        <!-- Tab 2: Question Analysis Table -->
+        <div id="remediationTab" class="tab-content">
+            <div class="card">
+                <h2>Detailed Question Performance & Remediation Analysis</h2>
+                <p style="color: #2563eb; font-weight: 600;">* Select the correct answer key for each question below to update the accuracy and distractor counts instantly.</p>
+                <div class="table-container">
+                    <table id="analysisTable">
+                        <thead>
+                            <tr>
+                                <th>Q.No</th>
+                                <th>Full Question</th>
+                                <th>Select Correct Answer Key</th>
+                                <th>Accuracy %</th>
+                                <th>Other Selected Options (Distractors & Counts)</th>
+                                <th>Performance Category</th>
+                                <th>Identified Misconception / Gap</th>
+                                <th>Action & Remediation Plan</th>
+                            </tr>
+                        </thead>
+                        <tbody id="analysisBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 3: Student Responses -->
+        <div id="studentTab" class="tab-content">
+            <div class="card">
+                <h2>Student Response Sheet</h2>
+                <div class="table-container">
+                    <table id="studentTable">
+                        <thead id="studentHead"></thead>
+                        <tbody id="studentBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let parsedQuestions = [];
+        let parsedStudents = [];
+
+        function switchTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById(tabId).classList.add('active');
+            event.target.classList.add('active');
+        }
+
+        function parseLine(line) {
+            return line.includes('\t') ? line.split('\t') : line.split('|');
+        }
+
+        function isQuestionHeader(headerText) {
+            const lower = headerText.toLowerCase();
+            const metaKeywords = ['timestamp', 'score', 'name', 'admission', 'adm', 'class', 'section', 'sec', 'roll'];
+            return !metaKeywords.some(kw => lower.includes(kw));
+        }
+
+        function processData() {
+            const rawText = document.getElementById('responsesInput').value.trim();
+            if (!rawText) {
+                alert('Please paste the Google Form response data.');
+                return;
+            }
+
+            const lines = rawText.split('\n').filter(l => l.trim().length > 0);
+            if (lines.length < 2) {
+                alert('Data must contain at least a header row and one student response row.');
+                return;
+            }
+
+            const headerCols = parseLine(lines[0]).map(c => c.trim());
+
+            // Dynamically detect where student metadata ends and questions begin
+            let questionStartIndex = headerCols.findIndex(isQuestionHeader);
+            if (questionStartIndex === -1) questionStartIndex = 4; // Fallback
+
+            const questionTexts = headerCols.slice(questionStartIndex);
+
+            parsedQuestions = questionTexts.map((qText, idx) => ({
+                qNo: `Q${idx + 1}`,
+                text: qText,
+                correctKey: '',
+                optionCounts: {}
+            }));
+
+            parsedStudents = [];
+
+            for (let i = 1; i < lines.length; i++) {
+                const cols = parseLine(lines[i]).map(c => c.trim());
+                const choices = cols.slice(questionStartIndex);
+
+                choices.forEach((choice, qIdx) => {
+                    if (parsedQuestions[qIdx] && choice !== '') {
+                        parsedQuestions[qIdx].optionCounts[choice] = (parsedQuestions[qIdx].optionCounts[choice] || 0) + 1;
+                    }
+                });
+
+                parsedStudents.push({
+                    meta: cols.slice(0, questionStartIndex),
+                    choices: choices
+                });
+            }
+
+            // Set default answer key to the most selected option
+            parsedQuestions.forEach(q => {
+                let maxCount = 0;
+                let topOption = '';
+                Object.entries(q.optionCounts).forEach(([opt, count]) => {
+                    if (count > maxCount) {
+                        maxCount = count;
+                        topOption = opt;
+                    }
+                });
+                q.correctKey = topOption;
+            });
+
+            renderAnalysisTable();
+            renderStudentTable(headerCols, parsedStudents);
+            switchTab('remediationTab');
+        }
+
+        function renderAnalysisTable() {
+            const tbody = document.getElementById('analysisBody');
+            const totalStudents = parsedStudents.length;
+
+            tbody.innerHTML = parsedQuestions.map((q, idx) => {
+                const options = Object.keys(q.optionCounts);
+                const correctCount = q.optionCounts[q.correctKey] || 0;
+                const accuracy = totalStudents > 0 ? ((correctCount / totalStudents) * 100).toFixed(1) : 0;
+
+                let catClass = 'cat-green', catLabel = '🟢 Green (≥65%)';
+                if (accuracy < 45) { catClass = 'cat-red'; catLabel = '🔴 Red (<45%)'; }
+                else if (accuracy < 65) { catClass = 'cat-yellow'; catLabel = '🟡 Yellow (45-64%)'; }
+
+                const distractorText = Object.entries(q.optionCounts)
+                    .filter(([opt]) => opt !== q.correctKey)
+                    .map(([opt, count]) => `${opt} (${count})`)
+                    .join(', ') || 'None';
+
+                const dropdownOptions = options.map(opt => 
+                    `<option value="${opt}" ${opt === q.correctKey ? 'selected' : ''}>${opt}</option>`
+                ).join('');
+
+                return `
+                    <tr>
+                        <td><b>${q.qNo}</b></td>
+                        <td style="white-space:normal; min-width:250px;">${q.text}</td>
+                        <td>
+                            <select class="key-select" onchange="updateKey(${idx}, this.value)">
+                                ${dropdownOptions}
+                            </select>
+                        </td>
+                        <td><b>${accuracy}%</b></td>
+                        <td style="white-space:normal; min-width:200px;">${distractorText}</td>
+                        <td><span class="${catClass}">${catLabel}</span></td>
+                        <td><input type="text" class="editable-field" placeholder="Enter misconception..."></td>
+                        <td><input type="text" class="editable-field" placeholder="Enter plan..."></td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function updateKey(questionIdx, newKey) {
+            parsedQuestions[questionIdx].correctKey = newKey;
+            renderAnalysisTable();
+        }
+
+        function renderStudentTable(headers, students) {
+            const thead = document.getElementById('studentHead');
+            const tbody = document.getElementById('studentBody');
+
+            thead.innerHTML = `<tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr>`;
+            tbody.innerHTML = students.map(s => `
+                <tr>
+                    ${s.meta.map(m => `<td><b>${m}</b></td>`).join('')}
+                    ${s.choices.map(c => `<td>${c}</td>`).join('')}
+                </tr>
+            `).join('');
+        }
+    </script>
+</body>
+</html>
